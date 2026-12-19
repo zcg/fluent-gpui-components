@@ -1,0 +1,1135 @@
+use std::sync::LazyLock;
+
+use fluent_gpui_components::{
+    ActiveFluentTheme, Button, DetailsColumn, ListItemState, ListSelectionMode, PipsNavVisibility,
+    SortDir, TreeNode, TreeSelectionMode, card, details_header, flip_view, fluent_text, grid_view,
+    list_box, list_box_items, list_view, list_view_custom, metrics, pips_pager, refresh_container,
+    reorder_column_slots, tree_view,
+};
+use gpui::{
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+};
+
+use crate::pages::home_settings::{example_plain, example_section, page_header};
+use crate::state::GalleryApp;
+
+pub fn render_flipview(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    const TITLES: [&str; 5] = ["Sunrise", "Forest", "Ocean", "Dunes", "Aurora"];
+    let v_flip = cx.entity().clone();
+    let v_pips = cx.entity().clone();
+
+    let pages = TITLES.iter().enumerate().map(|(i, title)| {
+        card()
+            .w_full()
+            .h_full()
+            .gap(4.0)
+            .items_center()
+            .justify_center()
+            .child(fluent_text(*title).size(32.0).weight(FontWeight::SEMIBOLD))
+            .child(fluent_text(format!("Page {} of {}", i + 1, TITLES.len())).size(13.0))
+    });
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "FlipView",
+            "One page at a time: hover for the nav arrows, use the wheel or arrow keys, or drive it from the PipsPager below — both post the same message.",
+        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text("FlipView + PipsPager sharing one selected index.").size(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            flip_view("fv-main", TITLES.len(), app.flip_idx)
+                                .width(560.0)
+                                .height(300.0)
+                                .pages(pages)
+                                .on_change(move |idx, _, cx| {
+                                    v_flip.update(cx, |a, cx| {
+                                        a.flip_idx = idx;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            pips_pager("fv-pips", TITLES.len(), app.flip_idx)
+                                .nav_visibility(PipsNavVisibility::OnHover)
+                                .on_select(move |idx, _, cx| {
+                                    v_pips.update(cx, |a, cx| {
+                                        a.flip_idx = idx;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+const GRID_GROUPS: [i32; 10] = [7, 12, 3, 18, 5, 9, 14, 2, 11, 6];
+
+fn grid_cell(i: usize) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            fluent_text(i.to_string())
+                .size(20.0)
+                .weight(FontWeight::SEMIBOLD),
+        )
+        .child(fluent_text(format!("Item {i}")).size(11.0))
+}
+
+fn grid_header(group: usize) -> impl IntoElement {
+    fluent_text(format!("Group {}", group + 1)).size(20.0)
+}
+
+pub fn render_gridview(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let status = match app.grid_sel {
+        Some(i) => format!("Selected cell: {i}"),
+        None => "Nothing selected yet.".to_string(),
+    };
+    let v = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "GridView",
+            "The same virtualized items host wrapping cells across auto-fit columns. Arrow keys navigate in 2D; the selection ring is the WinUI accent border.",
+        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text("10,000 uniform cells; columns follow the width.").size(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(
+                            grid_view("gv-main", 10_000, grid_cell)
+                                .item_size(152.0, 104.0)
+                                .height(420.0)
+                                .selected(app.grid_sel)
+                                .on_select(move |i, _, cx| {
+                                    v.update(cx, |a, cx| {
+                                        a.grid_sel = i;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(fluent_text(status).size(13.0)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text(
+                    "Grouped: each group starts a new row under its header; headers stick while the group is in view.",
+                ).size(14.0))
+                .child(
+                    grid_view("gv-grouped", 0, grid_cell)
+                        .item_size(152.0, 104.0)
+                        .height(420.0)
+                        .groups(GRID_GROUPS, grid_header),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_items_view(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let colors = &cx.fluent_theme().colors;
+    let hover_bg = colors.ctrl_fill_secondary;
+    let press_bg = colors.ctrl_fill_tertiary;
+    let card_bg = colors.card_bg_default;
+    let card_stroke = colors.card_stroke_default;
+    let text_secondary = colors.text_secondary;
+
+    let inv = match app.items_invoked {
+        Some(i) => format!("Invoked: {i}"),
+        None => "Tap a cell to invoke.".to_string(),
+    };
+
+    let mut flow = div().w_full().flex().flex_wrap().gap(px(8.0));
+    for i in 0..24usize {
+        let v_inv = cx.entity().clone();
+        flow = flow.child(
+            div()
+                .id(ElementId::Name(format!("items-view-cell-{i}").into()))
+                .w(px(140.0))
+                .h(px(96.0))
+                .p(px(12.0))
+                .rounded(px(metrics::CARD_CORNER_RADIUS))
+                .bg(card_bg)
+                .border_1()
+                .border_color(card_stroke)
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(press_bg))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .on_click(move |_, _, cx| {
+                    v_inv.update(cx, |a, cx| {
+                        a.items_invoked = Some(i);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    fluent_text(format!("Item {i}"))
+                        .size(14.0)
+                        .weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    fluent_text("Tap to invoke")
+                        .size(11.0)
+                        .color(text_secondary),
+                ),
+        );
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ItemsView",
+            "ItemsRepeater + layout + ItemContainer chrome. Here: a wrapping flow of 24 cards.",
+        ))
+        .child(example_section(
+            "Flow layout with ItemInvoked (no selection chrome).",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .id("items-view-scroll")
+                        .w_full()
+                        .h(px(360.0))
+                        .overflow_y_scroll()
+                        .child(flow),
+                )
+                .child(fluent_text(inv).size(13.0)),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_listview(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    const FIRST_NAMES: [&str; 12] = [
+        "Ada", "Grace", "Alan", "Edsger", "Donald", "Barbara", "John", "Ken", "Dennis", "Bjarne",
+        "Anders", "Lin",
+    ];
+    const LAST_NAMES: [&str; 12] = [
+        "Lovelace",
+        "Hopper",
+        "Turing",
+        "Dijkstra",
+        "Knuth",
+        "Liskov",
+        "Backus",
+        "Thompson",
+        "Ritchie",
+        "Stroustrup",
+        "Hejlsberg",
+        "Xu",
+    ];
+    const WORDS: [&str; 22] = [
+        "layout",
+        "measures",
+        "every",
+        "realized",
+        "row",
+        "while",
+        "the",
+        "rest",
+        "of",
+        "the",
+        "list",
+        "uses",
+        "an",
+        "average",
+        "so",
+        "scrolling",
+        "stays",
+        "smooth",
+        "even",
+        "when",
+        "heights",
+        "vary",
+    ];
+
+    static CONTACT_GROUPS: LazyLock<Vec<i32>> = LazyLock::new(|| {
+        (0..26)
+            .map(|i| if i % 9 == 8 { 0 } else { 2 + (i * 7) % 11 })
+            .collect()
+    });
+    static CONTACT_NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let contact_group = |index: i32| -> usize {
+            let mut rem = index;
+            for (i, &size) in CONTACT_GROUPS.iter().enumerate() {
+                if rem < size {
+                    return i;
+                }
+                rem -= size;
+            }
+            25
+        };
+        let count = CONTACT_GROUPS.iter().sum::<i32>().min(256);
+        (0..count)
+            .map(|i| {
+                let letter = (b'A' + contact_group(i) as u8) as char;
+                format!(
+                    "{letter}. {} (#{i})",
+                    FIRST_NAMES[i as usize % FIRST_NAMES.len()]
+                )
+            })
+            .collect()
+    });
+
+    let list_row = |i: usize| {
+        let first = FIRST_NAMES[i % FIRST_NAMES.len()];
+        let last = LAST_NAMES[(i / 7) % LAST_NAMES.len()];
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .w(px(64.0))
+                    .child(fluent_text(i.to_string()).size(12.0)),
+            )
+            .child(fluent_text(format!("{first} {last}")).size(14.0))
+    };
+
+    let note_row = |i: usize| {
+        let nwords = 3 + (i * 7) % 41;
+        let body = (0..nwords)
+            .map(|w| WORDS[(i + w * 5) % WORDS.len()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        div()
+            .w_full()
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(fluent_text(format!("Note {i}")).weight(FontWeight::SEMIBOLD))
+            .child(fluent_text(format!("{body}.")).size(13.0))
+    };
+
+    let contact_header = |group: usize| {
+        let letter = (b'A' + group as u8) as char;
+        fluent_text(letter.to_string()).size(20.0)
+    };
+
+    let contact_row = |i: usize| {
+        let name = CONTACT_NAMES.get(i).cloned().unwrap_or_default();
+        fluent_text(name).size(14.0)
+    };
+
+    let example = |caption: &str, content: AnyElement| {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(fluent_text(caption.to_string()).size(14.0))
+            .child(content)
+    };
+
+    let status = match app.listview_sel {
+        Some(i) => format!("Selected row: {i}"),
+        None => "Nothing selected yet.".to_string(),
+    };
+    let multi_status = match app.listview_multi_lead {
+        Some(i) => format!("Lead selection: row {i}"),
+        None => "Selection is control-retained; the lead index posts here.".to_string(),
+    };
+
+    const WINDOWS: [(&str, &str, bool); 8] = [
+        ("Design Spec - Fluent GPUI", "code.exe · PID 4812", false),
+        ("Floating Inspector", "inspect.exe · PID 9104", true),
+        (
+            "Terminal - PowerShell",
+            "WindowsTerminal.exe · PID 3320",
+            false,
+        ),
+        (
+            "Debug Overlay (Monitor 2)",
+            "renderdoc.exe · PID 7741",
+            true,
+        ),
+        ("WinUI 3 Gallery", "WinUIGallery.exe · PID 5120", false),
+        ("Profiler Trace", "traceview.exe · PID 6088", false),
+        ("Detached Palette", "figma.exe · PID 8490", true),
+        ("Build Log", "cargo.exe · PID 2219", false),
+    ];
+    let colors = cx.fluent_theme().colors.clone();
+    let custom_status = match app.listview_custom_sel {
+        Some(i) => WINDOWS
+            .get(i)
+            .map(|(t, p, _)| format!("Selected card: {t} ({p})"))
+            .unwrap_or_default(),
+        None => "Select a window card.".to_string(),
+    };
+
+    let v_sel = cx.entity().clone();
+    let v_multi = cx.entity().clone();
+    let v_custom = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ListView",
+            "A virtualized list: 100,000 rows, but only the viewport's worth of controls exist. Scrolling recycles rows in place.",
+        ))
+        .child(example(
+            "Click a row to select it.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    list_view("lv-virtual", 100_000, list_row)
+                        .height(420.0)
+                        .item_height(40.0)
+                        .selected(app.listview_sel)
+                        .on_select(move |sel, _, cx| {
+                            v_sel.update(cx, |a, cx| {
+                                a.listview_sel = sel;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(status).size(13.0))
+                .into_any_element(),
+        ))
+        .child(example(
+            "Custom card rows with flex_1() sidebar viewport (subtle fill + animated Fluent selection pill).",
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .w(px(340.0))
+                        .h(px(320.0))
+                        .p(px(10.0))
+                        .rounded(px(metrics::CARD_CORNER_RADIUS))
+                        .bg(colors.layer_default)
+                        .border_1()
+                        .border_color(colors.card_stroke_default)
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            fluent_text("OPEN WINDOWS")
+                                .size(11.0)
+                                .weight(FontWeight::SEMIBOLD)
+                                .color(colors.text_secondary),
+                        )
+                        .child({
+                            let c = colors.clone();
+                            list_view_custom("lv-custom-cards", WINDOWS.len(), move |i, state: ListItemState| {
+                                let (title, proc_info, offscreen) = WINDOWS[i];
+                                let bg = if state.pressed {
+                                    if state.selected {
+                                        c.subtle_fill_secondary
+                                    } else {
+                                        c.subtle_fill_tertiary
+                                    }
+                                } else if state.selected && state.hovered {
+                                    c.subtle_fill_tertiary
+                                } else if state.selected || state.hovered {
+                                    c.subtle_fill_secondary
+                                } else {
+                                    c.card_bg_default
+                                };
+                                let pill_h = state.pill_height(22.0);
+                                let pill_opacity = state.pill_opacity;
+                                let mut meta = div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        fluent_text(proc_info)
+                                            .size(11.0)
+                                            .color(c.text_secondary),
+                                    );
+                                if offscreen {
+                                    meta = meta.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.0))
+                                            .rounded(px(99.0))
+                                            .bg(c.info_warning.bg)
+                                            .child(
+                                                fluent_text("Off-screen")
+                                                    .size(10.0)
+                                                    .weight(FontWeight::SEMIBOLD)
+                                                    .color(c.info_warning.icon_bg),
+                                            ),
+                                    );
+                                }
+                                let mut card_el = div()
+                                    .relative()
+                                    .w_full()
+                                    .h_full()
+                                    .pl(px(14.0))
+                                    .pr(px(10.0))
+                                    .py(px(8.0))
+                                    .rounded(px(6.0))
+                                    .bg(bg)
+                                    .border_1()
+                                    .border_color(c.card_stroke_default)
+                                    .flex()
+                                    .flex_col()
+                                    .justify_center()
+                                    .gap(px(3.0))
+                                    .child(
+                                        fluent_text(title)
+                                            .size(13.0)
+                                            .weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(meta);
+                                if pill_h > 0.5 && pill_opacity > 0.002 {
+                                    card_el = card_el.child(
+                                        div()
+                                            .absolute()
+                                            .left(px(0.0))
+                                            .top(px(0.0))
+                                            .bottom(px(0.0))
+                                            .w(px(3.0))
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w(px(3.0))
+                                                    .h(px(pill_h))
+                                                    .rounded(px(1.5))
+                                                    .bg(c.accent_default.opacity(pill_opacity)),
+                                            ),
+                                    );
+                                }
+                                let mut row_wrap = div()
+                                    .relative()
+                                    .w_full()
+                                    .h_full()
+                                    .px(px(3.0))
+                                    .py(px(3.0))
+                                    .child(card_el);
+                                if state.focused {
+                                    row_wrap = row_wrap.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .rounded(px(8.0))
+                                            .border_2()
+                                            .border_color(c.focus_stroke_outer)
+                                            .child(
+                                                div()
+                                                    .size_full()
+                                                    .rounded(px(6.0))
+                                                    .border_1()
+                                                    .border_color(c.focus_stroke_inner),
+                                            ),
+                                    );
+                                }
+                                row_wrap
+                            })
+                            .flex_1()
+                            .item_height(64.0)
+                            .gap(2.0)
+                            .selected(app.listview_custom_sel)
+                            .on_select(move |sel, _, cx| {
+                                v_custom.update(cx, |a, cx| {
+                                    a.listview_custom_sel = sel;
+                                    cx.notify();
+                                });
+                            })
+                        }),
+                )
+                .child(fluent_text(custom_status).size(13.0))
+                .into_any_element(),
+        ))
+        .child(example(
+            "SelectionMode Extended: Ctrl+click toggles, Shift+click ranges, Ctrl+A selects all. Drag from the empty area below the rows to box-select; Ctrl inverts, Shift extends.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    list_view("lv-extended", 12, list_row)
+                        .height(600.0)
+                        .item_height(40.0)
+                        .selection_mode(ListSelectionMode::Extended)
+                        .rect_select(true)
+                        .on_select(move |lead, _, cx| {
+                            v_multi.update(cx, |a, cx| {
+                                a.listview_multi_lead = lead;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(multi_status).size(13.0))
+                .into_any_element(),
+        ))
+        .child(example(
+            "Variable-height rows: 10,000 notes measured as they are realized; resize the window to rewrap.",
+            list_view("lv-notes", 10_000, note_row)
+                .height(360.0)
+                .into_any_element(),
+        ))
+        .child(example(
+            "Grouped with sticky headers: the current group's header stays pinned until the next one pushes it out.",
+            list_view("lv-grouped", 0, contact_row)
+                .height(360.0)
+                .item_height(40.0)
+                .groups(CONTACT_GROUPS.iter().copied(), contact_header)
+                .names(CONTACT_NAMES.iter().cloned())
+                .into_any_element(),
+        ))
+        .into_any_element()
+}
+
+pub fn render_listbox(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    const FONTS: [&str; 10] = [
+        "Arial",
+        "Calibri",
+        "Cambria",
+        "Consolas",
+        "Courier New",
+        "Georgia",
+        "Segoe UI",
+        "Tahoma",
+        "Times New Roman",
+        "Verdana",
+    ];
+    const PROCESSES: [(&str, &str, bool); 6] = [
+        ("Main Editor", "code.exe · 1920x1080", false),
+        ("Floating Toolbox", "photoshop.exe · (-1840, 120)", true),
+        ("Local Docs", "msedge.exe · 1440x900", false),
+        ("Detached Log", "windbg.exe · (-920, 480)", true),
+        ("Audio Mixer", "sndvol.exe · 640x480", false),
+        (
+            "Gallery Preview",
+            "fluent-gpui-gallery.exe · 1280x820",
+            false,
+        ),
+    ];
+    let colors = cx.fluent_theme().colors.clone();
+    let status = app
+        .listbox_sel
+        .and_then(|i| FONTS.get(i))
+        .map(|font| format!("Font: {font}"))
+        .unwrap_or_else(|| "Pick a font.".to_string());
+    let custom_status = app
+        .listbox_custom_sel
+        .and_then(|i| PROCESSES.get(i))
+        .map(|(title, proc_info, _)| format!("Selected: {title} ({proc_info})"))
+        .unwrap_or_else(|| "Pick a window item.".to_string());
+    let v = cx.entity().clone();
+    let v_custom = cx.entity().clone();
+
+    let custom_rows = PROCESSES.iter().map(|(title, info, offscreen)| {
+        let mut sub = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(fluent_text(*info).size(11.0).color(colors.text_secondary));
+        if *offscreen {
+            sub = sub.child(
+                div()
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .rounded(px(99.0))
+                    .bg(colors.info_warning.bg)
+                    .child(
+                        fluent_text("Off-screen")
+                            .size(10.0)
+                            .weight(FontWeight::SEMIBOLD)
+                            .color(colors.info_warning.icon_bg),
+                    ),
+            );
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(fluent_text(*title).size(13.0).weight(FontWeight::SEMIBOLD))
+            .child(sub)
+    });
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ListBox",
+            "The bordered list surface with accent-filled selection, supporting plain text or rich custom rows.",
+        ))
+        .child(example_plain(
+            "Selection fills the row with the accent at WinUI's 0.6/0.8/0.9 opacities.",
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div().w(px(260.0)).child(
+                        list_box("lb-main", FONTS)
+                            .height(320.0)
+                            .item_height(40.0)
+                            .selected(app.listbox_sel)
+                            .on_select(move |i, _, cx| {
+                                v.update(cx, |a, cx| {
+                                    a.listbox_sel = Some(i);
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+                )
+                .child(fluent_text(status).size(13.0)),
+            None,
+        ))
+        .child(example_plain(
+            "Custom multi-line rows (`list_box_items`) with auto row height and `flex_1()` viewport.",
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .w(px(320.0))
+                        .h(px(280.0))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            list_box_items("lb-custom-rows", custom_rows)
+                                .flex_1()
+                                .selected(app.listbox_custom_sel)
+                                .on_select(move |i, _, cx| {
+                                    v_custom.update(cx, |a, cx| {
+                                        a.listbox_custom_sel = Some(i);
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                )
+                .child(fluent_text(custom_status).size(13.0)),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_pull_refresh(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_refresh = cx.entity().clone();
+    let v_done = cx.entity().clone();
+    let phase = if app.refresh_busy {
+        "Refreshing…"
+    } else {
+        "Idle"
+    };
+    let row = |i: usize| fluent_text(format!("Row {i}")).size(14.0);
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "PullToRefresh",
+            "A RefreshContainer wrapping scrollable content. Pull from the top edge to refresh.",
+        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text("List inside a top-edge pull container.").size(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(12.0))
+                        .child(
+                            refresh_container("ptr")
+                                .height(360.0)
+                                .refreshing(app.refresh_busy)
+                                .scroll_list("ptr-rows")
+                                .content(
+                                    list_view("ptr-rows", 40, row)
+                                        .height(360.0)
+                                        .item_height(40.0)
+                                        .selection_mode(ListSelectionMode::None),
+                                )
+                                .on_refresh(move |_, cx| {
+                                    v_refresh.update(cx, |a, cx| {
+                                        a.refresh_busy = true;
+                                        a.refresh_count += 1;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            fluent_text(format!("Refresh count: {}. {phase}", app.refresh_count))
+                                .size(13.0),
+                        )
+                        .child(
+                            Button::new("ptr-done", "End refresh")
+                                .enabled(app.refresh_busy)
+                                .on_click(move |_, cx| {
+                                    v_done.update(cx, |a, cx| {
+                                        a.refresh_busy = false;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+const DET_HEADERS: [&str; 4] = ["Name", "Date modified", "Type", "Size"];
+
+struct DetRow {
+    cells: [&'static str; 4],
+    size: i64,
+}
+
+const DET_DATA: [DetRow; 12] = [
+    DetRow {
+        cells: ["Assets", "2026/10/02 14:21", "File folder", ""],
+        size: -1,
+    },
+    DetRow {
+        cells: ["Builds", "2026/11/12 09:03", "File folder", ""],
+        size: -1,
+    },
+    DetRow {
+        cells: [
+            "design-notes.md",
+            "2026/11/14 22:47",
+            "Markdown Source",
+            "18 KB",
+        ],
+        size: 18,
+    },
+    DetRow {
+        cells: ["gallery.png", "2026/09/30 11:15", "PNG File", "412 KB"],
+        size: 412,
+    },
+    DetRow {
+        cells: ["installer.exe", "2026/11/15 08:30", "Application", "818 KB"],
+        size: 818,
+    },
+    DetRow {
+        cells: ["LICENSE", "2026/08/14 10:00", "File", "1 KB"],
+        size: 1,
+    },
+    DetRow {
+        cells: ["notes.txt", "2026/07/21 16:42", "Text Document", "3 KB"],
+        size: 3,
+    },
+    DetRow {
+        cells: [
+            "palette.json",
+            "2026/10/18 13:05",
+            "JSON Source File",
+            "6 KB",
+        ],
+        size: 6,
+    },
+    DetRow {
+        cells: [
+            "release.zip",
+            "2026/11/14 23:59",
+            "Compressed Folder",
+            "1,154 KB",
+        ],
+        size: 1154,
+    },
+    DetRow {
+        cells: [
+            "roadmap.docx",
+            "2026/06/02 09:12",
+            "Microsoft Word Doc",
+            "54 KB",
+        ],
+        size: 54,
+    },
+    DetRow {
+        cells: ["screenshot-2.png", "2026/11/01 20:40", "PNG File", "980 KB"],
+        size: 980,
+    },
+    DetRow {
+        cells: ["theme.xaml", "2026/05/11 18:27", "XAML File", "22 KB"],
+        size: 22,
+    },
+];
+
+fn det_fit(col: usize) -> f32 {
+    let longest = DET_DATA
+        .iter()
+        .map(|row| row.cells[col].len())
+        .chain(std::iter::once(DET_HEADERS[col].len()))
+        .max()
+        .unwrap_or(0);
+    longest as f32 * 7.0 + 36.0 + 12.0
+}
+
+pub fn render_details(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let sort_col = app.details_sort_col.min(DET_HEADERS.len() - 1);
+    let mut order: Vec<usize> = (0..DET_DATA.len()).collect();
+    order.sort_by(|&a, &b| {
+        let cmp = if sort_col == 3 {
+            DET_DATA[a].size.cmp(&DET_DATA[b].size)
+        } else {
+            DET_DATA[a].cells[sort_col].cmp(DET_DATA[b].cells[sort_col])
+        };
+        if app.details_sort_dir == SortDir::Descending {
+            cmp.reverse()
+        } else {
+            cmp
+        }
+    });
+    let columns: Vec<DetailsColumn> = app
+        .details_order
+        .iter()
+        .map(|&key| {
+            DetailsColumn::new(DET_HEADERS[key], app.details_widths[key])
+                .key(key)
+                .min_width(50.0)
+                .max_width(800.0)
+        })
+        .collect();
+    let rows: Vec<Vec<SharedString>> = order
+        .iter()
+        .map(|&index| {
+            DET_DATA[index]
+                .cells
+                .iter()
+                .copied()
+                .map(SharedString::from)
+                .collect()
+        })
+        .collect();
+    let v_sort = cx.entity().clone();
+    let v_resize = cx.entity().clone();
+    let v_fit = cx.entity().clone();
+    let v_reorder = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "Details header",
+            "File Explorer's column header over a list, as Files builds it.",
+        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    fluent_text(
+                        "Click a header to sort, drag a divider to resize, double-click it to fit, drag a header to reorder.",
+                    )
+                    .size(14.0),
+                )
+                .child(details_header("dh-main", columns, rows)
+                .height(420.0)
+                .sort(sort_col, app.details_sort_dir)
+                .on_sort(move |key, _, cx| {
+                    v_sort.update(cx, |a, cx| {
+                        a.details_sort_dir = if a.details_sort_col == key {
+                            match a.details_sort_dir {
+                                SortDir::Descending => SortDir::Ascending,
+                                SortDir::Ascending | SortDir::None => SortDir::Descending,
+                            }
+                        } else {
+                            SortDir::Ascending
+                        };
+                        a.details_sort_col = key;
+                        cx.notify();
+                    });
+                })
+                .on_resize(move |key, width, _, cx| {
+                    v_resize.update(cx, |a, cx| {
+                        if let Some(slot) = a.details_widths.get_mut(key) {
+                            *slot = width;
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_fit(move |key, _, cx| {
+                    v_fit.update(cx, |a, cx| {
+                        if let Some(slot) = a.details_widths.get_mut(key) {
+                            *slot = det_fit(key);
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_reorder(move |key, slot, _, cx| {
+                    v_reorder.update(cx, |a, cx| {
+                        reorder_column_slots(&mut a.details_order, key, slot);
+                        cx.notify();
+                    });
+                }),
+        ))
+        .into_any_element()
+}
+
+pub fn render_tree_view(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_tog = cx.entity().clone();
+    let v_sel = cx.entity().clone();
+    let v_inv = cx.entity().clone();
+    let v_multi_tog = cx.entity().clone();
+
+    let sel = match app.tree_sel {
+        Some(i) => format!("Selected flat row: {i}"),
+        None => "Nothing selected.".to_string(),
+    };
+    let inv = match app.tree_invoke {
+        Some(i) => format!("Last invoked: {i}"),
+        None => "Click a row to invoke.".to_string(),
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "TreeView",
+            "Hierarchical data flattened into a virtualized list. Chevron toggles expand; row selects and invokes.",
+        ))
+        .child(example_plain(
+            "Sample folder tree.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    tree_view("tv-main", app.tree_nodes.clone())
+                        .height(280.0)
+                        .selected_flat(app.tree_sel)
+                        .on_toggle(move |path, _, cx| {
+                            v_tog.update(cx, |a, cx| {
+                                TreeNode::toggle_at_path(&mut a.tree_nodes, &path);
+                                cx.notify();
+                            });
+                        })
+                        .on_select_flat(move |flat, _selected, _, cx| {
+                            v_sel.update(cx, |a, cx| {
+                                a.tree_sel = Some(flat);
+                                cx.notify();
+                            });
+                        })
+                        .on_invoke(move |flat, _, cx| {
+                            v_inv.update(cx, |a, cx| {
+                                a.tree_invoke = Some(flat);
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(sel).size(13.0))
+                .child(fluent_text(inv).size(13.0)),
+            None,
+        ))
+        .child(example_plain(
+            "Multiple selection with cascading tri-state checkboxes.",
+            tree_view("tv-multi", app.tree_multi_nodes.clone())
+                .height(260.0)
+                .selection_mode(TreeSelectionMode::Multiple)
+                .on_toggle(move |path, _, cx| {
+                    v_multi_tog.update(cx, |a, cx| {
+                        TreeNode::toggle_at_path(&mut a.tree_multi_nodes, &path);
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .into_any_element()
+}

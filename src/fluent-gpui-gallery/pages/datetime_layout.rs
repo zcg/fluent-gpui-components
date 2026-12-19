@@ -1,0 +1,673 @@
+use fluent_gpui_components::{
+    ButtonStyle, CalendarDate, CalendarSelectionMode, ClockIdentifier, ClockTime, MONTH_NAMES,
+    PagerButtonVisibility, PagerDisplayMode, SplitViewDisplayMode, SplitViewPlacement, button,
+    calendar_view, card, checkbox, combo_box, date_picker, expander, fluent_text, font_icon,
+    list_view, looping_selector, pager_control, scroll_bar, slider, split_view, time_picker,
+    toggle_switch,
+};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
+
+use crate::pages::home_settings::{example_plain, example_section, page_header};
+use crate::state::GalleryApp;
+
+fn calendar_date_text(date: Option<CalendarDate>) -> String {
+    match date {
+        Some(d) => format!("Selected: {}", d.format_iso()),
+        None => "Nothing selected".into(),
+    }
+}
+
+pub fn render_calendar(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_single = cx.entity().clone();
+    let v_multi = cx.entity().clone();
+    let multi_count = app.calendar_multi.len();
+    let multi_text = format!(
+        "{multi_count} date{} selected",
+        if multi_count == 1 { "" } else { "s" }
+    );
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "CalendarView",
+            "A month grid that scrolls through MinDate..MaxDate. The header button zooms out to the year and decade views, the arrows page by month, year or decade, and Ctrl+Up / Ctrl+Down switch views from the keyboard.",
+        ))
+        .child(example_section(
+            "A CalendarView with single selection (the default).",
+            calendar_view("cal-single")
+                .date(app.calendar_date)
+                .selection_mode(CalendarSelectionMode::Single)
+                .on_date(move |date, selected, _, cx| {
+                    v_single.update(cx, |a, cx| {
+                        if selected {
+                            a.calendar_date = Some(date);
+                        } else if a.calendar_date == Some(date) {
+                            a.calendar_date = None;
+                        }
+                        cx.notify();
+                    });
+                }),
+            Some(calendar_date_text(app.calendar_date)),
+        ))
+        .child(example_section(
+            "SelectionMode Multiple: each click toggles a date.",
+            calendar_view("cal-multi")
+                .selection_mode(CalendarSelectionMode::Multiple)
+                .on_date(move |date, selected, _, cx| {
+                    v_multi.update(cx, |a, cx| {
+                        if selected {
+                            a.calendar_multi.insert(date);
+                        } else {
+                            a.calendar_multi.remove(&date);
+                        }
+                        cx.notify();
+                    });
+                }),
+            Some(multi_text),
+        ))
+        .child(example_section(
+            "MinDate and MaxDate limit the range; the arrows disable at the ends.",
+            calendar_view("cal-range")
+                .date(Some(CalendarDate::new(2026, 4, 15)))
+                .min_date(CalendarDate::new(2026, 3, 10))
+                .max_date(CalendarDate::new(2026, 7, 20)),
+            None,
+        ))
+        .child(example_section(
+            "A disabled CalendarView.",
+            calendar_view("cal-disabled").enabled(false),
+            None,
+        ))
+        .into_any_element()
+}
+
+fn picker_date_text(date: Option<CalendarDate>) -> String {
+    match date {
+        Some(d) => format!("Picked: {}", d.format_iso()),
+        None => "(no date)".into(),
+    }
+}
+
+pub fn render_date_picker(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "DatePicker",
+            "A button that shows the date in the system locale's order. It opens a flyout of looping selectors, and the date is only committed when the check button (or Enter) accepts it.",
+        ))
+        .child(example_section(
+            "A DatePicker with a header. Escape or a click outside dismisses it unchanged.",
+            date_picker("dp-main")
+                .header("Pick a date")
+                .date(app.date_picker_date)
+                .on_change(move |d, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.date_picker_date = Some(d);
+                        cx.notify();
+                    });
+                }),
+            Some(picker_date_text(app.date_picker_date)),
+        ))
+        .child(example_section(
+            "With no date each column shows its name.",
+            date_picker("dp-empty").header("Birthday"),
+            None,
+        ))
+        .child(example_section(
+            "Years are limited to a range with MinYear and MaxYear.",
+            date_picker("dp-range")
+                .header("2024 to 2030")
+                .date(Some(CalendarDate::new(2027, 6, 15)))
+                .min_year(2024)
+                .max_year(2030),
+            None,
+        ))
+        .child(example_section(
+            "A disabled DatePicker.",
+            date_picker("dp-disabled")
+                .header("Disabled")
+                .date(app.date_picker_date)
+                .enabled(false),
+            None,
+        ))
+        .into_any_element()
+}
+
+fn picker_time_text(t: ClockTime) -> String {
+    format!("Picked: {}", t.format_24h())
+}
+
+pub fn render_time_picker(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v12 = cx.entity().clone();
+    let v24 = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "TimePicker",
+            "Like the DatePicker, a button over a flyout of looping selectors. The clock follows the system unless the control says 12 or 24 hours, and the minutes step by the minute increment.",
+        ))
+        .child(example_section(
+            "A 12-hour TimePicker.",
+            time_picker("tp-12h")
+                .header("Alarm")
+                .time(Some(app.time_picker_12))
+                .clock(ClockIdentifier::Hour12)
+                .on_change(move |t, _, cx| {
+                    v12.update(cx, |a, cx| {
+                        a.time_picker_12 = t;
+                        cx.notify();
+                    });
+                }),
+            Some(picker_time_text(app.time_picker_12)),
+        ))
+        .child(example_section(
+            "A 24-hour clock with a 15 minute increment.",
+            time_picker("tp-24h")
+                .header("Departure")
+                .time(Some(app.time_picker_24))
+                .clock(ClockIdentifier::Hour24)
+                .minute_increment(15)
+                .on_change(move |t, _, cx| {
+                    v24.update(cx, |a, cx| {
+                        a.time_picker_24 = t;
+                        cx.notify();
+                    });
+                }),
+            Some(picker_time_text(app.time_picker_24)),
+        ))
+        .child(example_section(
+            "With no time each column shows its name.",
+            time_picker("tp-empty").header("Reminder"),
+            None,
+        ))
+        .child(example_section(
+            "A disabled TimePicker.",
+            time_picker("tp-disabled")
+                .header("Disabled")
+                .time(Some(ClockTime::new(8, 0)))
+                .enabled(false),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_looping(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    const SPEEDS: [&str; 5] = ["Slowest", "Slow", "Normal", "Fast", "Fastest"];
+    let v = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "LoopingSelector",
+            "A LoopingSelector is the wheel the date and time pickers spin. It snaps to whole items, so whichever item comes to rest in the middle is the selection.",
+        ))
+        .child(example_section(
+            "A looping wheel. Spinning past either end carries on from the other.",
+            looping_selector("lp-months", MONTH_NAMES, app.looping_idx)
+                .width(140.0)
+                .height(200.0)
+                .should_loop(true)
+                .on_select(move |idx, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.looping_idx = idx;
+                        cx.notify();
+                    });
+                }),
+            Some(MONTH_NAMES[app.looping_idx % MONTH_NAMES.len()].into()),
+        ))
+        .child(example_section(
+            "Without looping the wheel stops at the first and last item.",
+            looping_selector("lp-speeds", SPEEDS, 2)
+                .width(140.0)
+                .height(200.0)
+                .should_loop(false),
+            None,
+        ))
+        .child(example_section(
+            "A disabled LoopingSelector.",
+            looping_selector("lp-disabled", MONTH_NAMES, 0)
+                .width(140.0)
+                .height(200.0)
+                .should_loop(true)
+                .enabled(false),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_expander(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_exp = cx.entity().clone();
+    let v_chk = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "Expander",
+            "An Expander shows a header and reveals a content region when toggled.",
+        ))
+        .child(example_plain(
+            "An Expander with interactive content.",
+            expander("exp-main", "This Expander is bound to the model")
+                .expanded(app.exp_open)
+                .child(fluent_text(
+                    "Anything can live in here — it is a normal container.",
+                ))
+                .child(
+                    checkbox("exp-check", "Even this checkbox from the CheckBox page")
+                        .checked(app.checkbox_basic)
+                        .on_change(move |checked, _, cx| {
+                            v_chk.update(cx, |a, cx| {
+                                a.checkbox_basic = checked;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .on_toggle(move |open, _, cx| {
+                    v_exp.update(cx, |a, cx| {
+                        a.exp_open = open;
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_split_view(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    const MODES: [&str; 4] = ["Inline", "CompactInline", "Overlay", "CompactOverlay"];
+    const NAV: [&str; 4] = ["People", "Globe", "Message", "Mail"];
+
+    let v_toggle = cx.entity().clone();
+    let v_open = cx.entity().clone();
+    let v_place = cx.entity().clone();
+    let v_mode_toggle = cx.entity().clone();
+    let v_mode_sel = cx.entity().clone();
+    let v_open_len = cx.entity().clone();
+    let v_compact_len = cx.entity().clone();
+    let v_nav = cx.entity().clone();
+
+    let is_right = app.split_view_placement == SplitViewPlacement::Right;
+    let mode_idx = match app.split_view_mode {
+        SplitViewDisplayMode::Inline => 0,
+        SplitViewDisplayMode::CompactInline => 1,
+        SplitViewDisplayMode::Overlay => 2,
+        SplitViewDisplayMode::CompactOverlay => 3,
+    };
+
+    let pane = div()
+        .size_full()
+        .pt(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(
+            div().ml(px(60.0)).child(
+                fluent_text("PANE CONTENT")
+                    .size(14.0)
+                    .weight(FontWeight::SEMIBOLD),
+            ),
+        )
+        .child(
+            list_view("sv-nav-list", NAV.len(), move |i| {
+                let icon = font_icon(NAV[i]).size(16.0);
+                let label = fluent_text(NAV[i]).size(14.0);
+                if is_right {
+                    div()
+                        .w_full()
+                        .pr(px(2.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(24.0))
+                        .child(div().flex_1().child(label))
+                        .child(icon)
+                } else {
+                    div()
+                        .w_full()
+                        .pl(px(2.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(24.0))
+                        .child(icon)
+                        .child(label)
+                }
+            })
+            .height(250.0)
+            .item_height(40.0)
+            .selected(app.split_view_nav)
+            .on_select(move |sel, _, cx| {
+                v_nav.update(cx, |a, cx| {
+                    a.split_view_nav = sel;
+                    cx.notify();
+                });
+            }),
+        );
+
+    let page_label = app
+        .split_view_nav
+        .and_then(|i| NAV.get(i))
+        .map(|name| format!("{name} Page"))
+        .unwrap_or_default();
+
+    let content = div()
+        .pl(px(12.0))
+        .pt(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(
+            fluent_text("SPLITVIEW CONTENT")
+                .size(14.0)
+                .weight(FontWeight::SEMIBOLD),
+        )
+        .child(fluent_text(page_label).size(14.0));
+
+    let option = |header: &'static str, control: AnyElement| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(fluent_text(header).size(14.0))
+            .child(control)
+    };
+
+    let options = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(12.0))
+        .child(
+            button("sv-toggle", "IsPaneOpen")
+                .style(if app.split_view_open {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Default
+                })
+                .on_click(move |_, cx| {
+                    v_toggle.update(cx, |a, cx| {
+                        a.split_view_open = !a.split_view_open;
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(option(
+            "Placement",
+            toggle_switch("sv-place")
+                .labels("Left", "Right")
+                .on(is_right)
+                .on_change(move |right, _, cx| {
+                    v_place.update(cx, |a, cx| {
+                        a.split_view_placement = if right {
+                            SplitViewPlacement::Right
+                        } else {
+                            SplitViewPlacement::Left
+                        };
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ))
+        .child(option(
+            "DisplayMode",
+            combo_box("sv-mode", MODES)
+                .width(196.0)
+                .selected(Some(mode_idx))
+                .open(app.split_view_mode_open)
+                .on_toggle(move |open, _, cx| {
+                    v_mode_toggle.update(cx, |a, cx| {
+                        a.split_view_mode_open = open;
+                        cx.notify();
+                    });
+                })
+                .on_select(move |idx, _, cx| {
+                    v_mode_sel.update(cx, |a, cx| {
+                        a.split_view_mode = match idx {
+                            1 => SplitViewDisplayMode::CompactInline,
+                            2 => SplitViewDisplayMode::Overlay,
+                            3 => SplitViewDisplayMode::CompactOverlay,
+                            _ => SplitViewDisplayMode::Inline,
+                        };
+                        a.split_view_mode_open = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ))
+        .child(option(
+            "OpenPaneLength",
+            slider("sv-open-len")
+                .width(196.0)
+                .min(128.0)
+                .max(500.0)
+                .step(8.0)
+                .value(app.split_view_open_len)
+                .show_value(false)
+                .on_change(move |val, _, cx| {
+                    v_open_len.update(cx, |a, cx| {
+                        a.split_view_open_len = val;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ))
+        .child(option(
+            "CompactPaneLength",
+            slider("sv-compact-len")
+                .width(196.0)
+                .min(24.0)
+                .max(128.0)
+                .step(8.0)
+                .value(app.split_view_compact_len)
+                .show_value(false)
+                .on_change(move |val, _, cx| {
+                    v_compact_len.update(cx, |a, cx| {
+                        a.split_view_compact_len = val;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ));
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "SplitView",
+            "A collapsible side pane beside main content: Inline and CompactInline push the content; Overlay and CompactOverlay float the pane over it.",
+        ))
+        .child(example_plain(
+            "A basic SplitView.",
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(24.0))
+                .child(
+                    split_view("sv-demo")
+                        .width(400.0)
+                        .height(300.0)
+                        .pane_open(app.split_view_open)
+                        .on_open(move |open, _, cx| {
+                            v_open.update(cx, |a, cx| {
+                                a.split_view_open = open;
+                                cx.notify();
+                            });
+                        })
+                        .display_mode(app.split_view_mode)
+                        .placement(app.split_view_placement)
+                        .open_pane_length(app.split_view_open_len)
+                        .compact_pane_length(app.split_view_compact_len)
+                        .pane(pane)
+                        .content(content),
+                )
+                .child(options),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_pager(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let v_panel = cx.entity().clone();
+    let v_number = cx.entity().clone();
+    let v_combo = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "PagerControl",
+            "A numeric/arrow pager (distinct from the dot PipsPager): First/Previous/Next/Last buttons around a number panel with ellipses, a NumberBox, or a ComboBox.",
+        ))
+        .child(example_plain(
+            "Number panel (32 pages) with First/Last buttons.",
+            card()
+                .w_full()
+                .gap(12.0)
+                .items_start()
+                .child(
+                    pager_control("pg-panel", 32, app.pager_page)
+                        .display_mode(PagerDisplayMode::ButtonPanel)
+                        .first_button_visibility(PagerButtonVisibility::Visible)
+                        .last_button_visibility(PagerButtonVisibility::Visible)
+                        .on_select(move |p, _, cx| {
+                            v_panel.update(cx, |a, cx| {
+                                a.pager_page = p;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(format!("Page {} of 32", app.pager_page + 1)).size(13.0)),
+            None,
+        ))
+        .child(example_plain(
+            "NumberBox display.",
+            pager_control("pg-number", 32, app.pager_page)
+                .display_mode(PagerDisplayMode::NumberBox)
+                .on_select(move |p, _, cx| {
+                    v_number.update(cx, |a, cx| {
+                        a.pager_page = p;
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .child(example_plain(
+            "ComboBox display.",
+            pager_control("pg-combo", 32, app.pager_page)
+                .display_mode(PagerDisplayMode::ComboBox)
+                .on_select(move |p, _, cx| {
+                    v_combo.update(cx, |a, cx| {
+                        a.pager_page = p;
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_scroll_bar(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_vert = cx.entity().clone();
+    let v_horiz = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ScrollBar",
+            "A ScrollBar reports where the user asked to scroll to; it moves nothing on its own. ViewportSize is in the same units as the range and decides how much of the track the thumb covers.",
+        ))
+        .child(example_section(
+            "A vertical ScrollBar over a range of 1000 with a viewport of 200.",
+            scroll_bar("sb-v")
+                .horizontal(false)
+                .length(200.0)
+                .max(1000.0)
+                .value(app.scroll_v)
+                .viewport_size(200.0)
+                .on_change(move |val, _, cx| {
+                    v_vert.update(cx, |a, cx| {
+                        a.scroll_v = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0}", app.scroll_v)),
+        ))
+        .child(example_section(
+            "A horizontal ScrollBar. Page steps come from LargeChange, the line buttons from SmallChange.",
+            scroll_bar("sb-h")
+                .horizontal(true)
+                .length(300.0)
+                .max(500.0)
+                .value(app.scroll_h)
+                .viewport_size(100.0)
+                .small_change(5.0)
+                .large_change(100.0)
+                .on_change(move |val, _, cx| {
+                    v_horiz.update(cx, |a, cx| {
+                        a.scroll_h = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0}", app.scroll_h)),
+        ))
+        .child(example_section(
+            "A disabled ScrollBar.",
+            scroll_bar("sb-disabled")
+                .horizontal(false)
+                .length(200.0)
+                .max(1000.0)
+                .value(300.0)
+                .viewport_size(200.0)
+                .enabled(false),
+            None,
+        ))
+        .into_any_element()
+}

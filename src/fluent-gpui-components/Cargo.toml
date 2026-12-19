@@ -1,0 +1,17 @@
+[package]
+name = "fluent-gpui-components"
+version = "0.1.0"
+edition = "2024"
+license = "0BSD"
+authors = ["zcg"]
+repository = "https://github.com/zcg/fluent-gpui-components"
+description = "Pure-Rust Fluent Design (WinUI 3) component library for GPUI."
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+gpui = { git = "https://github.com/longbridge/gpui-fast", branch = "main" }
+image = { version = "0.25.1", default-features = false, features = ["png", "gif", "jpeg", "webp", "bmp", "ico", "tiff"] }
+raw-window-handle = "0.6"
+smallvec = "1"
