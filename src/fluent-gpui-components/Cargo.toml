@@ -11,7 +11,7 @@ description = "Pure-Rust Fluent Design (WinUI 3) component library for GPUI."
 path = "lib.rs"
 
 [dependencies]
-gpui = { git = "https://github.com/longbridge/gpui-fast", branch = "main" }
+gpui = { git = "https://github.com/zcg/gpui-fast", rev = "d7d365a0a462d87b97f87cd0cd855c4e9d3ccd03" }
 image = { version = "0.25.1", default-features = false, features = ["png", "gif", "jpeg", "webp", "bmp", "ico", "tiff"] }
 raw-window-handle = "0.6"
 smallvec = "1"

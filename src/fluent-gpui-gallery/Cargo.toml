@@ -13,8 +13,8 @@ path = "main.rs"
 
 [dependencies]
 fluent-gpui-components = { path = "../fluent-gpui-components" }
-gpui = { git = "https://github.com/longbridge/gpui-fast", branch = "main" }
-gpui_platform = { git = "https://github.com/longbridge/gpui-fast", branch = "main" }
+gpui = { git = "https://github.com/zcg/gpui-fast", rev = "d7d365a0a462d87b97f87cd0cd855c4e9d3ccd03" }
+gpui_platform = { git = "https://github.com/zcg/gpui-fast", rev = "d7d365a0a462d87b97f87cd0cd855c4e9d3ccd03" }
 
 [build-dependencies]
 winresource = "0.1"

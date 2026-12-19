@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::controls::button::{Button, ButtonStyle};
-use crate::controls::content_dialog::eval_dialog_entrance;
+use crate::controls::content_dialog::{eval_dialog_entrance, scaled_element};
 use crate::controls::image::store::FluentImageSource;
 use crate::controls::image::{FluentImage, ImageStretch};
 use crate::controls::interaction::focus_ring_overlay;
@@ -1840,10 +1840,9 @@ impl RenderOnce for TaskDialog {
             window.focus(&focus_handle, cx);
         }
 
-        // Opacity-only entrance: fixed layout geometry keeps the shaped text in its
-        // resting position; stop scheduling frames as soon as the fade completes.
-        let (_, fade, _) = eval_dialog_entrance(elapsed, animate);
-        if fade < 1.0 {
+        // Layout geometry stays fixed; only opacity fades and the painted card scales.
+        let (scale, fade, active) = eval_dialog_entrance(elapsed, animate);
+        if active {
             FluentAnimator::schedule_frame(window, cx);
         }
 
@@ -1996,7 +1995,7 @@ impl RenderOnce for TaskDialog {
                     }
                 }
             })
-            .child(card);
+            .child(scaled_element(scale, card));
 
         deferred(anchored().position(point(px(0.0), px(0.0))).child(overlay))
             .with_priority(50)

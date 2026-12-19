@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Corners, Edges, ElementId, FocusHandle, FontWeight, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, Styled, Window, anchored, deferred, div, point, px, relative,
+    AnyElement, App, Bounds, Corners, Edges, Element, ElementId, FocusHandle, FontWeight, Global,
+    GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled,
+    TransformationMatrix, Window, anchored, deferred, div, point, px, relative, size,
 };
 
 use crate::controls::button::{Button, ButtonStyle};
@@ -26,6 +27,7 @@ const DLG_TITLE_SIZE: f32 = 20.0;
 const DLG_TITLE_H: f32 = 28.0;
 const DLG_BTN_H: f32 = 32.0;
 const DLG_ANIM_SECS: f64 = 0.250;
+const DLG_CLOSE_SECS: f64 = 0.167;
 const DLG_FADE_SECS: f64 = 0.083;
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -57,22 +59,99 @@ pub enum DialogButton {
     Close,
 }
 
-/// Opacity-only dialog pose. Final layout geometry never changes, so shaped text
-/// stays at its resting position for the entire entrance/exit transition.
+/// Whole-card visual scale plus opacity. Layout geometry never changes, so shaped
+/// text keeps its resting position while the painted card scales as one visual.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DialogPose {
+    scale: f32,
     opacity: f32,
 }
 
 impl DialogPose {
-    const HIDDEN: Self = Self { opacity: 0.0 };
-    const SHOWN: Self = Self { opacity: 1.0 };
+    const HIDDEN: Self = Self {
+        scale: 1.05,
+        opacity: 0.0,
+    };
+    const SHOWN: Self = Self {
+        scale: 1.0,
+        opacity: 1.0,
+    };
 }
 
-// ContentDialog_themeresources.xaml fades RootGrid.Opacity over 83 ms. GPUI has no
-// subtree scale transform, and scaling layout metrics or translating individual text
-// blocks makes the text visibly move/reflow, so only opacity is animated here.
-// Sample the current pose on reversal.
+/// Wraps an element and paints it under a uniform visual scale about its center using
+/// GPUI's element transformation. Layout and hit testing stay at the unscaled bounds.
+pub(crate) struct ScaledElement {
+    scale: f32,
+    child: AnyElement,
+}
+
+pub(crate) fn scaled_element(scale: f32, child: impl IntoElement) -> ScaledElement {
+    ScaledElement {
+        scale,
+        child: child.into_any_element(),
+    }
+}
+
+impl Element for ScaledElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if (self.scale - 1.0).abs() < 1e-6 {
+            self.child.paint(window, cx);
+            return;
+        }
+        let scale_factor = window.scale_factor();
+        let center = bounds.center();
+        let matrix = TransformationMatrix::unit()
+            .translate(center.scale(scale_factor))
+            .scale(size(self.scale, self.scale))
+            .translate(center.scale(-scale_factor));
+        window.with_element_transformation(matrix, |window| self.child.paint(window, cx));
+    }
+}
+
+// ContentDialog_themeresources.xaml targets BackgroundElement.ScaleTransform
+// and LayoutRoot.Opacity independently. Sample the current pose on reversal.
 struct DialogTransition {
     opening: bool,
     start: f64,
@@ -89,18 +168,26 @@ impl DialogTransition {
     }
 
     fn sample(&self, now: f64) -> (DialogPose, bool) {
-        let to = if self.opening {
-            DialogPose::SHOWN
+        let (to, duration) = if self.opening {
+            (DialogPose::SHOWN, DLG_ANIM_SECS)
         } else {
-            DialogPose::HIDDEN
+            (DialogPose::HIDDEN, DLG_CLOSE_SECS)
         };
         let elapsed = (now - self.start).max(0.0);
-        let fade = (elapsed / DLG_FADE_SECS).min(1.0) as f32;
-        if fade >= 1.0 || self.from == to {
+        if elapsed >= duration || self.from == to {
             return (to, false);
         }
-        let opacity = self.from.opacity + (to.opacity - self.from.opacity) * fade;
-        (DialogPose { opacity }, true)
+        // ControlFastOutSlowInKeySpline (0,0,0,1) has x(t) = t³ and y(t) = 3t² - 2t³.
+        let t = (elapsed / duration).cbrt() as f32;
+        let ease = t * t * (3.0 - 2.0 * t);
+        let fade = (elapsed / DLG_FADE_SECS).min(1.0) as f32;
+        (
+            DialogPose {
+                scale: self.from.scale + (to.scale - self.from.scale) * ease,
+                opacity: self.from.opacity + (to.opacity - self.from.opacity) * fade,
+            },
+            true,
+        )
     }
 
     fn step(&mut self, open: bool, now: f64, animate: bool) -> (DialogPose, bool) {
@@ -499,7 +586,7 @@ impl RenderOnce for ContentDialog {
             .justify_center()
             // Lock hover, clicks, and scrolling for every control under the modal smoke backdrop.
             .occlude()
-            .child(card);
+            .child(scaled_element(pose.scale, card));
         if self.open {
             overlay = overlay.on_key_down(move |ev: &KeyDownEvent, w, cx| {
                 match ev.keystroke.key.as_str() {
@@ -547,20 +634,22 @@ mod tests {
     fn content_dialog_follows_winui_keyframes() {
         let mut motion = DialogTransition::opening(0.0);
         assert_eq!(motion.sample(0.0), (DialogPose::HIDDEN, true));
-        // Opacity-only entrance: 83 ms fade, no layout/scale change.
-        let (pose, active) = motion.sample(0.083 / 2.0);
+        // With the WinUI spline, 1/8 of the duration gives 1/2 of the scale change.
+        let (pose, active) = motion.sample(0.250 / 8.0);
         assert!(active);
-        assert!((pose.opacity - 0.5).abs() < 1e-6);
+        assert!((pose.scale - 1.025).abs() < 1e-6);
+        assert!((pose.opacity - 0.03125 / 0.083).abs() < 1e-6);
         let (pose, active) = motion.sample(0.083);
-        assert!(!active);
+        assert!(active && pose.scale > 1.0);
         assert_eq!(pose.opacity, 1.0);
         assert_eq!(motion.sample(0.250), (DialogPose::SHOWN, false));
 
         assert_eq!(motion.step(false, 1.0, true), (DialogPose::SHOWN, true));
-        let (pose, active) = motion.sample(1.0 + 0.083 / 2.0);
-        assert!(active);
-        assert!((pose.opacity - 0.5).abs() < 1e-6);
-        assert_eq!(motion.sample(1.083), (DialogPose::HIDDEN, false));
+        let (pose, _) = motion.sample(1.0 + 0.167 / 8.0);
+        assert!((pose.scale - 1.025).abs() < 1e-6);
+        assert!((pose.opacity - (1.0 - 0.020875 / 0.083)).abs() < 1e-6);
+        assert_eq!(motion.sample(1.083).0.opacity, 0.0);
+        assert_eq!(motion.sample(1.168), (DialogPose::HIDDEN, false));
     }
 
     #[test]
